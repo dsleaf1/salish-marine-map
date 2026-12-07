@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unified Map Developer Reference</title>
+<style>
+/* VOICE: plain engineering reference, black on white. IDEA: a well-set technical memo.
+   PICTURE: none; the content is the page. COLOUR and TYPE: ink on white, one cobalt accent for links; Inter + JetBrains Mono.
+   LAYOUT: single readable column, section links row, wide tables scroll. */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400&display=swap');
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#111317);--ink:light-dark(#16181d,#e6e8ec);--mute:light-dark(#5b6170,#a0a6b4);--line:light-dark(#dde1e8,#2b2f38);--code:light-dark(#f3f5f8,#1b1e25);--acc:light-dark(#1240e0,#8ea8ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:960px;margin:0 auto;padding:clamp(24px,4vw,56px) max(5vw,16px)}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.1;text-wrap:balance;margin:0 0 16px}
+h2{font-size:24px;line-height:1.2;margin:48px 0 12px;padding-top:12px;border-top:1px solid var(--line)}
+h3{font-size:18px;margin:28px 0 8px}
+p,li{max-width:72ch}
+a{color:var(--acc)}
+code{font:14px/1.5 'JetBrains Mono',ui-monospace,monospace;background:var(--code);padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--code);padding:14px 16px;border-radius:6px;overflow-x:auto;font-size:13px;line-height:1.45}
+pre code{background:none;padding:0;overflow-wrap:normal;font-size:13px}
+.scroll{overflow-x:auto;margin:12px 0}
+table{border-collapse:collapse;font-size:14px;width:100%}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{font-weight:600;border-bottom:2px solid var(--ink)}
+nav{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;padding:10px 0 4px;border-bottom:1px solid var(--line);margin-bottom:8px}
+nav a{text-decoration:none;flex:none}
+html{scroll-padding-top:24px}
+hr{border:0;border-top:1px solid var(--line);margin:28px 0}
+@media(max-width:600px){table{font-size:13px}}
+</style></head><body><main>
+<h1 id="nw-coast-wind-and-current-unified-marine-map-developer-reference">NW Coast Wind and Current (Unified Marine Map) — Developer Reference</h1>
+<nav aria-label="Sections"><a href="#1-architecture">1. Architecture</a><a href="#2-data-feeds-and-schedules-utc">2. Data feeds and schedules (UTC)</a><a href="#3-front-end-indexhtml">3. Front end (index.html)</a><a href="#4-physicsjs-contract-summary-the-detail-is-in-model_replay_dev_referencemd-physicsjs">4. physics.js contract (summary — the detail is in Model_Replay_Dev_Reference.md §physics.js)</a><a href="#5-invariants">5. Invariants</a><a href="#6-known-issues">6. Known issues</a><a href="#7-planned-water-depth-and-tide-in-the-steepness-model">7. ⏳ Planned: water depth and tide in the steepness model</a><a href="#8-change-log">8. Change log</a></nav>
+
+<p><strong>Status: v0.2 (2026-11-22).</strong> Assembled from the code in <code>salish-marine-map</code> (main @ <code>f434451</code>) and <code>hrdps-ingest</code> (main @ <code>e16a1c2</code>), <code>Wind_Wave_Model_Justification.html</code>, <code>Model_Replay_Dev_Reference.md</code>, <code>Quartering_Seas_Dev_Reference.md</code> and <code>Project_Status_Summary_20260823.md</code>. This file is the map-wide index. The subsystem references stay authoritative for their own areas, and this file points to them rather than repeating them. Sections marked ⏳ are planned, not shipped.</p>
+<p><strong>Docs discipline.</strong> Every change that ships updates this file, the user guide (<code>user_manual.html</code>) and, when the physics changes, the justification doc. A deploy is not finished until all three agree with what shipped.</p>
+<hr />
+<h2 id="1-architecture">1. Architecture</h2>
+<pre><code>hrdps-ingest (GitHub Actions)                       R2 public bucket                 salish-marine-map (GitHub Pages)
+┌─────────────────────────────────────────┐   pub-cb8eb71f75d64a57a0d021318ccd0ae7   ┌─────────────────────────────────┐
+│ ingest.py      HRDPS GRIB2 → region .bin│──► hrdps/manifest.json, {region}.bin ──► │ index.html  (= unified_map.html) │
+│ sscofs.py      SSCOFS stations          │──► sscofs/…                           ──► │   Leaflet, vendored (vendor/)    │
+│ sscofs_field / sscofs_mesh  current grid│──► sscofs/field/, sscofs/meshvel/     ──► │   physics.js  (shared module)    │
+│ steep_bake.mjs 0.56 km steepness bands  │──► sscofs/steep/                      ──► │   sw.js  offline shell cache     │
+│ waves.py / waves_rdwps.py   wave fields │──► (offline waves)                         │ user_manual.html                 │
+│ obs.py         buoy/station obs, hourly │                                            │ force_explorer.html              │
+│ divergence_scan.mjs  nightly replay scan│──► archive/divergence/, events.json        │ justification_reference_map.html │
+│ inreach_bot.py / mountain.py  SMS bot   │   (reads the same R2 data + physics.js)    └─────────────────────────────────┘
+└─────────────────────────────────────────┘
+</code></pre>
+<p>The site is fully client-side. It has no server; all forecast data comes from R2.</p>
+<p><strong>Where the code lives</strong></p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>What</th>
+<th>Path</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Map source (dev)</td>
+<td><code>~/Downloads/cape_st_james/unified_map.html</code></td>
+<td>Private git repo, branch <code>master</code>, permanently dirty by design. Most development happens here.</td>
+</tr>
+<tr>
+<td>Map deploy</td>
+<td><code>dsleaf1/salish-marine-map</code> → <code>index.html</code></td>
+<td><code>unified_map.html</code> is copied to <code>index.html</code> on deploy.</td>
+</tr>
+<tr>
+<td>Shared physics</td>
+<td><code>physics.js</code> in <strong>both</strong> folders</td>
+<td>Must stay <strong>byte-identical</strong>. The harnesses point at the repo copy.</td>
+</tr>
+<tr>
+<td>Pipeline</td>
+<td><code>dsleaf1/hrdps-ingest</code></td>
+<td>Python + Node jobs. Secrets are in Actions.</td>
+</tr>
+<tr>
+<td>Physics write-up</td>
+<td><code>cape_st_james/Wind_Wave_Model_Justification.html</code></td>
+<td>⚠ <strong>Never <code>git add</code>/stage this file or <code>gen_justif_data.mjs</code></strong> (standing trap).</td>
+</tr>
+<tr>
+<td>Model replay</td>
+<td><code>Model_Replay_Dev_Reference.md</code>, <code>Model_Replay_Plan.md</code></td>
+<td>Archive, divergence scan and replay UI.</td>
+</tr>
+<tr>
+<td>Quartering model</td>
+<td><code>Quartering_Seas_Dev_Reference.md</code></td>
+<td>Hidden from the public for now (<code>?st=course</code> falls back).</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="2-data-feeds-and-schedules-utc">2. Data feeds and schedules (UTC)</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Job (<code>.github/workflows/</code>)</th>
+<th>Cron</th>
+<th>Produces</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ingest.yml</code></td>
+<td><code>5 5,11,17,23</code> (2.5 km continental); <code>20 7,19</code> (1 km west nest, experimental)</td>
+<td><code>hrdps/manifest.json</code> + <code>{region}.bin</code> (speed km/h byte, direction byte, row 0 = north), <code>.gust.bin</code> for bot regions</td>
+</tr>
+<tr>
+<td><code>sscofs.yml</code></td>
+<td><code>40 6,12,18,0</code></td>
+<td>SSCOFS virtual stations; archive series</td>
+</tr>
+<tr>
+<td><code>sscofs_field.yml</code></td>
+<td><code>50 6,12,18,0</code></td>
+<td><code>sscofs/field/manifest.json</code>, <code>overview.bin</code> (2.2 km) and 0.56 km tiles</td>
+</tr>
+<tr>
+<td><code>sscofs_mesh.yml</code></td>
+<td><code>0 7,13,19,1</code></td>
+<td><code>sscofs/meshvel/</code> native FVCOM element velocities</td>
+</tr>
+<tr>
+<td><code>steep_bake.yml</code></td>
+<td><code>workflow_run</code> on completion of <strong>both</strong> "HRDPS ingest" and "SSCOFS current field" (option A, digest #134)</td>
+<td><code>sscofs/steep/&lt;zone&gt;.src.bin</code>, <code>&lt;zone&gt;.bin</code>, <code>&lt;zone&gt;.exp.bin</code>, <code>agg2200.bin</code></td>
+</tr>
+<tr>
+<td><code>waves.yml</code></td>
+<td><code>50 */3</code></td>
+<td>Wave fields for the offline/waves display</td>
+</tr>
+<tr>
+<td><code>waves_rdwps.yml</code></td>
+<td><code>40 4,10,16,22</code></td>
+<td>ECCC RDWPS wave model fields</td>
+</tr>
+<tr>
+<td><code>obs.yml</code></td>
+<td><code>25 * * * *</code></td>
+<td>Buoy/station observations</td>
+</tr>
+<tr>
+<td><code>monitor.yml</code></td>
+<td><code>15 */2</code></td>
+<td>Release timing + map staleness</td>
+</tr>
+<tr>
+<td><code>divergence_scan.yml</code></td>
+<td><code>15 7 * * *</code></td>
+<td>Model replay: <code>archive/divergence/&lt;date&gt;.json</code>, <code>archive/events.json</code></td>
+</tr>
+<tr>
+<td><code>inreach.yml</code>, <code>mountain.yml</code></td>
+<td><code>*/10</code>; <code>25 5,11,17,23</code></td>
+<td>inReach SMS bot (see <code>docs/INREACH_PIPELINE.md</code>)</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Steepness bake rationale</strong> (from <code>steep_bake.mjs</code>): it scores at 0.56 km and ships band bytes rather than the current tiles they come from, because the band field is about 35× smaller than its input (63 KB vs 2,193 KB). The <code>src</code> plane records which current dataset fed each cell, so the tap readout can name its source. ⛔ Do not revive "option C" (only bake when the wind and current run stamps match). A layer whose density flickers with job timing is worse than one that is consistently a couple of hours behind.</p>
+<hr />
+<h2 id="3-front-end-indexhtml">3. Front end (<code>index.html</code>)</h2>
+<ul>
+<li><strong>Layers (<code>?mode=</code>):</strong> <code>current</code> (SSCOFS), <code>wind</code> (HRDPS 2.5 km), <code>steep</code> (Waves; the sea-state style comes from <code>?st=</code>). Wave Height is a sea-state option.</li>
+<li><strong>URL parameters read:</strong> <code>mode</code>, <code>st</code>, <code>lat</code>, <code>lon</code>, <code>z</code>, <code>h</code> (forecast hour), <code>a</code> (fill opacity), <code>course</code>, <code>offline</code>, <code>base</code>.</li>
+<li><strong>Offline:</strong> <code>sw.js</code> caches the shell, currently <code>CACHE_VERSION = "salishmap-shell-v37"</code>. <strong>Bump it on every shipped change</strong> to anything the shell caches.</li>
+<li><strong>Steepness zones:</strong> <code>STEEP_ZONES</code>. Rings appear only inside the protected inland waters; outer coast and swell are excluded by design.</li>
+<li><strong>Readouts:</strong> the tap/hover pin names its current source (from the bake's <code>src</code> plane).</li>
+</ul>
+<p>⏳ A full function map of <code>index.html</code> (about 3,100 lines) has not been written yet. Add sections here as parts of the file are touched.</p>
+<hr />
+<h2 id="4-physicsjs-contract-summary-the-detail-is-in-model_replay_dev_referencemd-physicsjs">4. <code>physics.js</code> contract (summary — the detail is in <code>Model_Replay_Dev_Reference.md</code> §physics.js)</h2>
+<p>A classic script with no DOM or dependencies. It is loaded in Node through <code>fe_api.mjs</code> or a <code>vm</code> sandbox. Consumers: the map, <code>force_explorer.html</code>, <code>steep_bake.mjs</code>, <code>divergence_scan.mjs</code>, the inReach bot, <code>force_sensitivity</code>, <code>quarter_tests</code>, <code>gen_justif_data</code>.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Piece</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>windSea(U,F)</code></td>
+<td>Fetch-limited wind sea, <strong>refit to SalishSeaCast WW3</strong> (<code>SEA</code>, Job 2, 2026-08-04; reproduces Gemmrich &amp; Pawlowicz A = 0.078–0.090; 45 kt ceiling)</td>
+</tr>
+<tr>
+<td><code>relaxSea(prev,eq,dtH)</code></td>
+<td>Sea memory (<code>SEA_TAU</code> grow/decay/tp, in hours)</td>
+</tr>
+<tr>
+<td><code>haz(...)</code></td>
+<td>Monochromatic blocking model</td>
+</tr>
+<tr>
+<td><code>specCore(Hs,Tp,Uopp)</code> / <code>hazSpec(...,fast)</code></td>
+<td>Spectral + saturation blocking (recommended), plus the two-stage consequence gate (justification App. H)</td>
+</tr>
+<tr>
+<td><code>steepCell(Ums, windFromDeg, curKt, curToward, fetchAtKm, model)</code></td>
+<td>Map entry point: ±80°/5° directional fan, worst band, dominant sea</td>
+</tr>
+<tr>
+<td><code>quarterHaz</code>, <code>qWeight</code>, <code>compEnv</code>, <code>encounter</code>, <code>confusedSpread</code>, <code>qBand</code></td>
+<td>Quartering model (<code>PROTO</code> toggles)</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Physical assumptions (2026-11-22).</strong> These are hard-coded throughout and listed here so they're visible:</p>
+<ul>
+<li><strong>Deep water everywhere.</strong> Wavelength is <code>L0 = g·Tp²/2π</code> (<code>λ = 1.5613·Tp²</code>), blocking uses the deep-water closed form <code>x = (−1+√(1+4α))/2α</code>, and the breaking cap is a fixed 1/7. No bathymetry or water level is read anywhere in the map, the bake or <code>physics.js</code>. See §7 for the planned change.</li>
+<li><strong>Wind sea only</strong>, no swell.</li>
+<li><strong>1-D wave action</strong> along each fan component: no refraction and no current shear.</li>
+</ul>
+<p><strong>Regression gate:</strong> <code>node test/physics_regression.mjs</code> (12 checks, &lt;1 s) <strong>must pass</strong> on any edit, along with the monotone-in-opposing-current sweep and ray parity. See <code>Model_Replay_Dev_Reference.md</code> for the list.</p>
+<hr />
+<h2 id="5-invariants">5. Invariants</h2>
+<ol>
+<li><strong>One physics source.</strong> Every hazard number on every surface (map, explorer, bake, replay scan, inReach) comes from the same <code>physics.js</code>. No ports and no forks.</li>
+<li><strong>Hazard is monotone in opposing current</strong> for every model combination.</li>
+<li><strong>Under-warning outranks over-warning</strong> wherever severity is ranked.</li>
+<li><strong>"No ring" is not "calm".</strong> Bands below Medium are not drawn, and outside <code>STEEP_ZONES</code> nothing is drawn.</li>
+<li><strong>Co-location before aggregation.</strong> Never pair a box-maximum wind with a box-maximum current from different cells.</li>
+<li><strong>Any physics extension must reduce exactly to the shipped model in its neutral limit.</strong> For example, depth → ∞ must give the same bands, and this must be checked by a test, not argued in a comment.</li>
+</ol>
+<hr />
+<h2 id="6-known-issues">6. Known issues</h2>
+<ul>
+<li><strong>Fast/full band disagreement in <code>hazSpec</code> (found 2026-11-22; fix proposed, not deployed).</strong> The fast path (used by the map and the bake) skipped the consequence-gate envelope whenever <code>now.gateH ≥ 0.5</code>, on the argument that the envelope max is at least <code>now.gateH</code>. That's false: the envelope samples a fixed 0.05 m/s grid, which can step past the actual current. Example: 8 kt, 60 km, 2 kt opposing gives a grid max of 0.498 m against 0.506 m at the true current, so fast says band 3 and full says 2. <code>test/gate_consistency.mjs</code> (45,292 dense cases) finds 28 fast≠full cases, and <strong>9 band inversions in the deployed fast path</strong> (band falls as opposing current rises). The full path has 0. Regression (f) samples 3,000 random cases and missed it.</li>
+<li>⛔ <strong>Do not "fix" this by adding <code>now.gateH</code> to the envelope</strong> (an earlier version of this note said to). That gives 15 inversions, as the 2026-07-11 work already found ("2 w/ now-point, 0 with strict fixed grid").</li>
+<li><strong>Proposed fix</strong> (<code>physics_gatefix_proposed.js</code>): the fast path skips only when <code>band &lt; 2</code>. Otherwise it walks the full path's own grid points, same accumulation, from the largest current down, and stops once the envelope reaches 0.5 m. It is band-identical to the full path by construction.</li>
+<li>Results: gate test 0 / 0 / 0; <code>physics_regression.mjs</code> 12/12; <code>quarter_tests</code> unchanged (the same 9 known Job-2 failures); <code>steep_bench</code> fast fan 538 → 560 ms.</li>
+<li><strong>User-visible effect:</strong> 29 of 200,000 random map cells drop one band, all at the 0.5 m gate. No cell goes up. Deploying it needs David's call, both physics.js copies, a <code>CACHE_VERSION</code> bump and a modelHash change, and <code>test/gate_consistency.mjs</code> added to the regression run.</li>
+<li><strong>Peak currents under-read in the tightest narrows</strong> (less than ~200 m across): an SSCOFS resolution limit.</li>
+<li><strong>Quartering anchors are calibrated to the old, pre-refit sea</strong> (<code>quarter_tests</code> 27/36). See <code>Model_Replay_Dev_Reference.md</code>, "Job 2 fallout". The layer is hidden from the public.</li>
+</ul>
+<hr />
+<h2 id="7-planned-water-depth-and-tide-in-the-steepness-model">7. ⏳ Planned: water depth and tide in the steepness model</h2>
+<p><strong>Plan and results:</strong> the doc "Water depth in the wave steepness model — plan and test" (https://claude.ai/artifact/EaRoMwVQkiWbPEdBRMvhz6). <strong>Harness:</strong> <code>depth_effect_test.mjs</code> (Node; loads <code>physics.js</code> unmodified; about 10 min).</p>
+<p><strong>Why.</strong> Waves feel the bottom below about half their deep-water wavelength. For this model's seas that means depths under about 3–19 m. Most scored water is far deeper, but tidal flats and banks are not: Boundary Bay, Roberts/Sturgeon Banks, Padilla/Samish/Skagit Bays, the Nooksack delta and Salmon Bank. On those, a 3–4 m tide range moves the band by several steps within hours.</p>
+<p><strong>Physics (all reduce exactly to today's code when d → ∞):</strong></p>
+<ol>
+<li>Finite-depth Doppler dispersion per component: <code>ω = √(g k tanh kd) − k·Uopp</code>.</li>
+<li>Wave action with finite-depth group velocity relative to the growth depth: <code>af² = (σ/ω)·cg_ref/(cg − Uopp)</code>. This covers shoaling and current amplification together.</li>
+<li>Blocking point <code>σ(1 − n) = ω</code>.</li>
+<li>Miche cap <code>(1/7)·tanh kd</code>, plus depth-induced breaking <code>Hs ≤ γd</code> with γ = 0.73.</li>
+<li>Depth-limited growth: <code>windSea()</code> × the Young &amp; Verhagen (1996) finite/deep ratio, constants as printed in Karimpour &amp; Chen (2016), Eq. 11. The ratio is evaluated at the <strong>fetch-averaged</strong> depth.</li>
+</ol>
+<p><strong>Data.</strong> SSCOFS <code>fields</code> files already carry <code>h(node)</code> (static) and <code>zeta(time,node)</code> (hourly), so the total depth is <code>d = h + ζ</code> from the same run as the currents. Planned changes:</p>
+<ul>
+<li><code>sscofs_mesh.py</code>: read <code>h</code> once and <code>zeta</code> hourly, average them to element centroids, and pack depth (0 = dry).</li>
+<li><code>steep_bake.mjs</code>: depth per scored cell, plus the mean depth along each of the 16 fetch rays.</li>
+<li><code>physics.js</code>: an optional depth argument, where absent means today's code path (bit-identical).</li>
+<li><code>sw.js</code>: bump the cache version.</li>
+</ul>
+<p>⚠ <strong>Check the vertical datum first:</strong> confirm that <code>h</code> and <code>zeta</code> share a reference and how FVCOM wetting/drying marks dry nodes.</p>
+<p><strong>Harness results (2026-11-22):</strong></p>
+<ul>
+<li><strong>Deep-water identity:</strong> 294/294. ✅</li>
+<li><strong>Banks</strong> (sea grown in deep water, then shoaling onto shallow ground): 67% of cases move up a band at 1 m depth, 34% at 2 m, 7% at 5 m, and about 1% at 8 m.</li>
+<li><strong>Uniform flats</strong> (sea grown over shallow water, Young &amp; Verhagen growth): 57% move up and 16% down at 1 m; 13% up at 5 m; 7% up at 8 m.</li>
+<li><strong>Tidal cycle:</strong> a 1.5 m bank reaches band 4 in the hour either side of low water, where the live map shows band 1.</li>
+</ul>
+<p><strong>Decisions (David, 2026-11-22):</strong> v1 applies depth everywhere but advertises only the US flats (Skagit → Lummi Bay); shallow-water bands are measured relative to the local breaking limit (H/L ÷ tanh kd); γ = 0.73, treated as an anchor the replay review can tune; the offline 2.2 km fallback stays deep-water and says so. Still open: upwind ray-mean depth as the reference depth (default assumed: yes).</p>
+<p><strong>Water-level archive:</strong> <code>hrdps-ingest</code> PR #8 archives SSCOFS ζ + FVCOM <code>wet_nodes</code> at the 70,441 mesh nodes shallower than 25 m, hours 0–12 per cycle, into <code>archive/water_level/&lt;date&gt;.bin</code> (~0.55 MB/day gz).</p>
+<p><strong>Gates before shipping:</strong></p>
+<ul>
+<li>(D) Bake one real cycle both ways; zero band changes allowed in cells deeper than about 15 m.</li>
+<li>(E) Compare both versions against a depth-aware model (PNNL unstructured SWAN, Yang et al. 2019, or SalishSeaCast WW3 at shallow points) using the confusion-matrix method.</li>
+</ul>
+<p>Breugem &amp; Holthuijsen (2007) constants (harness <code>GROWTH=bh</code>) are <strong>unverified</strong>.</p>
+<hr />
+<h2 id="8-change-log">8. Change log</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Date</th>
+<th>Change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2026-11-22</td>
+<td>v0.2: §6 fast/full entry corrected (the now-point fix was wrong) and the proposed grid-walk fix recorded. §7 Step 0 decisions recorded.</td>
+</tr>
+<tr>
+<td>2026-11-22</td>
+<td>v0.1 created. Deep-water assumption documented; depth plan (§7) and fast/full band issue (§6) recorded. User guide: deep-water cautions added under Wave Steepness and Wave Height.</td>
+</tr>
+</tbody>
+</table></div>
+</main></body></html>
